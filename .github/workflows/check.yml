@@ -1,0 +1,34 @@
+name: Magister Check
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Installeer packages en browser
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Run script
+        env:
+          MAGISTER_SCHOOL: ${{ secrets.MAGISTER_SCHOOL }}
+          MAGISTER_USER: ${{ secrets.MAGISTER_USER }}
+          MAGISTER_PASS: ${{ secrets.MAGISTER_PASS }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python check.py
+      - name: Sla wijzigingen op
+        run: |
+          git config user.name "Magister Bot"
+          git config user.email "bot@https://github.com"
+          git add state.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update state" && git push)
