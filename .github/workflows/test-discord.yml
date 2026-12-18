@@ -1,0 +1,15 @@
+name: Test Discord
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stuur testbericht naar Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          curl -i -H "Content-Type: application/json" \
+          -d '{"content": "✅ **Testbericht!** De koppeling tussen GitHub en Discord werkt."}' \
+          "$DISCORD_WEBHOOK"
