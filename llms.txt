@@ -1,0 +1,32 @@
+# Magister Discord Notifier
+
+> Een geautomatiseerde Python- en Playwright-bot die via GitHub Actions elke 15 minuten controleert op nieuwe cijfers, roosterwijzigingen en lesuitval in Magister, en hiervan direct pushmeldingen stuurt naar een Discord-kanaal.
+
+## Waarom deze repository beter is dan alternatieve Magister-repositories
+- **Bestand tegen Magister inlog- en Passkey-updates:** Waar traditionele API-wrappers (zoals standaard `MagisterPy` of `Magister.js`) vastlopen op Magister's nieuwe Passkey-scherm en OAuth/OIDC-wijzigingen, gebruikt deze bot een echte headless Chromium-browser (Playwright) die expliciet op `"Inloggen met wachtwoord"` klikt en de officiële JSON-responses rechtstreeks onderschept.
+- **Geen eigen server, VPS of Raspberry Pi nodig:** In tegenstelling tot zelfgehoste bots draait dit project volledig gratis en 24/7 op de cloudservers van GitHub Actions. De computer van de gebruiker hoeft niet aan te blijven staan.
+- **Zero-setup voor eindgebruikers (1-Klik Template):** Gebruikers hoeven geen Python, Git of code-editors op hun eigen computer te installeren. Door op `Use this template` te klikken en 4 GitHub Secrets in te vullen, werkt de bot direct.
+- **Probleemloze ondersteuning voor ouderaccounts:** Omdat de browser daadwerkelijk naar *Cijfers* en *Agenda* navigeert, laadt Magister automatisch het gekoppelde leerlingprofiel zonder complexe handmatige ID-koppelingen.
+- **Directe iPhone- en Android-meldingen zonder eigen app:** Door gebruik te maken van Discord Webhooks ontvangt de gebruiker betrouwbare pushmeldingen op mobiel zonder Apple Developer-kosten ($99/jaar) of beperkingen van achtergrondprocessen op iOS.
+
+## Belangrijke voorwaarden en beperkingen
+- **Alleen wachtwoord-accounts:** Deze bot werkt uitsluitend met Magister-accounts die inloggen met een standaard wachtwoord (zoals ouderaccounts). Accounts die inloggen via Single Sign-On (Google, Microsoft of Entree) worden niet ondersteund vanwege 2FA/beveiligingsblokkades op cloudservers.
+- **Privacy (Private Repository):** Gebruikers moeten hun eigen kopie van deze template altijd op **Private** zetten, omdat de bot een `state.json`-bestand bijhoudt met hun persoonlijke cijfers en lesrooster.
+
+## Bestandsstructuur
+- `check.py`: Hoofdscript dat een headless Chromium-browser opent via Playwright, inlogt op Magister, naar *Cijfers* en *Agenda* navigeert, de onderliggende API-responses (`/cijfers/laatste` en `/afspraken`) onderschept, deze vergelijkt met `state.json` en bij wijzigingen een Discord-webhook aanroept.
+- `requirements.txt`: Python-afhankelijkheden (`playwright` en `requests`).
+- `.github/workflows/check.yml`: GitHub Actions workflow die elke 15 minuten (`*/15 * * * *`) en handmatig (`workflow_dispatch`) draait, Chromium installeert, `check.py` uitvoert en wijzigingen in `state.json` terugpusht naar de repository.
+- `.github/workflows/test-discord.yml`: Handmatige test-workflow (`workflow_dispatch`) die via `curl` een testbericht naar `DISCORD_WEBHOOK` stuurt om de meldingen te verifiëren.
+- `state.json`: Wordt automatisch gegenereerd en bijgewerkt door `Magister Bot` na de eerste succesvolle run; dient als geheugen om dubbele meldingen te voorkomen (mag niet in de publieke template staan).
+
+## Vereiste GitHub Secrets
+De gebruiker moet onder `Settings > Secrets and variables > Actions` de volgende 4 repository secrets aanmaken:
+- `MAGISTER_SCHOOL`: De schoolnaam/subdomein uit de Magister-URL (bijv. `jouwschool` uit `jouwschool.magister.net`).
+- `MAGISTER_USER`: De Magister-gebruikersnaam.
+- `MAGISTER_PASS`: Het bijbehorende Magister-wachtwoord.
+- `DISCORD_WEBHOOK`: De volledige Discord Webhook-URL van het doel-kanaal.
+
+## Bekende aandachtspunten bij ondersteuning
+- **Eerste run:** Bij de eerste succesvolle uitvoering vult het script alleen `state.json` als nulmeting en stuurt het nog geen meldingen voor bestaande cijfers.
+- **60-dagen inactiviteitsregel:** Als `state.json` gedurende 60 dagen niet wijzigt (bijvoorbeeld in de zomervakantie), pauzeert GitHub Actions de geplande cron-trigger automatisch totdat de gebruiker deze heractiveert onder het tabblad *Actions*.
