@@ -15,7 +15,7 @@ DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
 # ==========================================
 # PROJECT & SUPPORT INSTELLINGEN
 # ==========================================
-PATREON_URL = "https://patreon.com"
+PATREON_URL = "https://patreon.com/ArchimedesDev"
 WELKOM_BESTAND = ".welkom_verstuurd"
 CIJFERS_BESTAND = "bekende_cijfers.json"
 
