@@ -3,7 +3,7 @@
 Ontvang automatisch een melding in Discord zodra er een nieuw cijfer in Magister staat!  
 Dit script draait **100% gratis** in de cloud via GitHub Actions—je computer hoeft dus niet aan te blijven staan en je inloggegevens blijven volledig privé binnen je eigen GitHub-account.
 
-💜 **Vind je dit project handig?** [Steun mij op Patreon](https://patreon.com) om nieuwe open-source tools mogelijk te maken!
+💜 **Vind je dit project handig?** [Steun mij op Patreon](https://patreon.com/ArchimedesDev) om nieuwe open-source tools mogelijk te maken!
 
 ---
 
