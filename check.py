@@ -1,113 +1,183 @@
-import os
 import json
+import os
+import time
 import requests
 from playwright.sync_api import sync_playwright
 
-SCHOOL = os.environ["MAGISTER_SCHOOL"].replace("https://", "").replace(".magister.net", "").strip("/")
-USER = os.environ["MAGISTER_USER"]
-PASS = os.environ["MAGISTER_PASS"]
-WEBHOOK = os.environ["DISCORD_WEBHOOK"]
-STATE_FILE = "state.json"
+# ==========================================
+# INSTELLINGEN (In te vullen door de gebruiker)
+# ==========================================
+SCHOOL_URL = "https://magister.net"  # Vervang 'jouwschool' door de naam van je school
+MAGISTER_GEBRUIKERSNAAM = "jouw_gebruikersnaam"
+MAGISTER_WACHTWOORD = "jouw_wachtwoord"
+DISCORD_WEBHOOK_URL = "PLAK_HIER_DE_DISCORD_WEBHOOK_URL"
 
-def stuur_discord(bericht):
-    requests.post(WEBHOOK, json={"content": bericht})
+# ==========================================
+# PROJECT & SUPPORT INSTELLINGEN
+# ==========================================
+PATREON_URL = "https://patreon.com"
+WELKOM_BESTAND = ".welkom_verstuurd"
+CIJFERS_BESTAND = "bekende_cijfers.json"
+CONTROLE_INTERVAL_SECONDEN = 900  # Elke 15 minuten (900 seconden)
 
-if os.path.exists(STATE_FILE):
-    with open(STATE_FILE, "r", encoding="utf-8") as f:
-        oude_data = json.load(f)
-else:
-    oude_data = {"cijfers": [], "rooster": {}}
 
-gevangen_cijfers = []
-gevangen_rooster = []
+def stuur_discord_bericht(embed_data: dict):
+    """Stuurt een opgemaakt bericht (embed) naar de Discord Webhook."""
+    payload = {
+        "username": "Magister Notifier",
+        "embeds": [embed_data],
+    }
+    try:
+        response = requests.post(DISCORD_WEBHOOK_URL, json=payload, timeout=10)
+        if response.status_code not in (200, 204):
+            print(f"[Fout] Discord gaf statuscode {response.status_code}: {response.text}")
+        return response.status_code in (200, 204)
+    except Exception as e:
+        print(f"[Fout] Kon geen verbinding maken met Discord: {e}")
+        return False
 
-def vang_data(response):
-    url = response.url
-    if response.status == 200 and ("/cijfers/laatste" in url or "/afspraken" in url):
+
+def stuur_eenmalig_welkomstbericht():
+    """Stuurt 1x een bedank- en supportbericht wanneer het script voor het eerst draait."""
+    if os.path.exists(WELKOM_BESTAND):
+        return
+
+    embed = {
+        "title": "🎉 Bedankt voor het installeren van Magister Notifier!",
+        "description": (
+            "De koppeling met Discord werkt! Vanaf nu ontvang je in dit kanaal "
+            "automatisch een bericht zodra er een nieuw cijfer in Magister staat.\n\n"
+            "**Vind je deze tool handig?**\n"
+            "Het bouwen en up-to-date houden van open-source tools kost veel tijd en energie. "
+            "Je kunt nieuwe projecten steunen en een kijkje achter de schermen krijgen via Patreon:\n"
+            f"👉 **[Support Archimedes op Patreon]({PATREON_URL})**\n\n"
+            "Veel succes op school!"
+        ),
+        "color": 5814783,
+    }
+
+    if stuur_discord_bericht(embed):
+        with open(WELKOM_BESTAND, "w", encoding="utf-8") as f:
+            f.write("verstuurd")
+
+
+def laad_bekende_cijfers() -> list:
+    """Laadt eerder verstuurde cijfer-ID's zodat er geen dubbele meldingen komen."""
+    if not os.path.exists(CIJFERS_BESTAND):
+        return []
+    try:
+        with open(CIJFERS_BESTAND, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def sla_bekende_cijfers_op(cijfer_ids: list):
+    """Slaat de lijst met verstuurde cijfer-ID's op."""
+    with open(CIJFERS_BESTAND, "w", encoding="utf-8") as f:
+        json.dump(cijfer_ids, f, indent=2)
+
+
+def haal_laatste_cijfers_op() -> list:
+    """Logt in op Magister via Playwright en vangt de recente cijfers uit de API-response."""
+    gevonden_cijfers = []
+
+    with sync_playwright() as p:
+        # Zet headless=False als je tijdens het testen wilt meekijken in de browser
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context()
+        page = context.new_page()
+
+        # Luister op de achtergrond naar de interne Magister cijfer-API
+        def handle_response(response):
+            if "/cijfers/laatste" in response.url and response.status == 200:
+                try:
+                    data = response.json()
+                    if "items" in data:
+                        gevonden_cijfers.extend(data["items"])
+                except Exception:
+                    pass
+
+        page.on("response", handle_response)
+
         try:
-            tekst = response.text()
-            data = json.loads(tekst)
-            items = data.get("Items") or data.get("items") or (data if isinstance(data, list) else [])
-            if "/cijfers/laatste" in url and items:
-                gevangen_cijfers.extend(items)
-            elif "/afspraken" in url and items:
-                gevangen_rooster.extend(items)
+            page.goto(SCHOOL_URL, timeout=30000)
+
+            # Vul gebruikersnaam in op de Magister-inlogpagina
+            page.wait_for_selector("input[type='text'], input[type='email']", timeout=15000)
+            page.fill("input[type='text'], input[type='email']", MAGISTER_GEBRUIKERSNAAM)
+            page.keyboard.press("Enter")
+
+            # Wacht even voor het wachtwoordveld (of doorsturen naar Microsoft SSO)
+            page.wait_for_timeout(2500)
+            page.wait_for_selector("input[type='password']", timeout=15000)
+            page.fill("input[type='password']", MAGISTER_WACHTWOORD)
+            page.keyboard.press("Enter")
+
+            # Wacht tot het dashboard geladen is en klik op Cijfers om de API te triggeren
+            page.wait_for_timeout(5000)
+            page.goto(f"{SCHOOL_URL}/magister/#/cijfers", timeout=20000)
+            page.wait_for_timeout(5000)
+
         except Exception as e:
-            print("Fout bij uitlezen JSON:", e)
+            print(f"[Fout] Inloggen of ophalen van cijfers mislukt: {e}")
+        finally:
+            browser.close()
 
-with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True)
-    context = browser.new_context(locale="nl-NL")
-    page = context.new_page()
-    page.on("response", vang_data)
+    return gevonden_cijfers
 
-    print("Navigeren naar Magister...")
-    page.goto(f"https://{SCHOOL}.magister.net", wait_until="networkidle")
 
-    user_input = page.locator("input[type='text'], input[name*='user' i], input[id*='user' i]").first
-    user_input.wait_for(timeout=15000)
-    user_input.fill(USER)
-    page.keyboard.press("Enter")
-    page.wait_for_timeout(2500)
+def controleer_en_meld_cijfers():
+    """Vergelijkt opgehaalde cijfers met bekende cijfers en stuurt nieuwe naar Discord."""
+    bekende_ids = laad_bekende_cijfers()
+    cijfers = haal_laatste_cijfers_op()
 
-    wachtwoord_knop = page.get_by_text("Inloggen met wachtwoord", exact=True).first
-    if wachtwoord_knop.is_visible():
-        print("Klikken op: Inloggen met wachtwoord")
-        wachtwoord_knop.click()
-        page.wait_for_timeout(1500)
+    if not cijfers:
+        print("Geen cijfers gevonden tijdens deze controle.")
+        return
 
-    pass_input = page.locator("input[type='password']").first
-    pass_input.wait_for(timeout=15000)
-    pass_input.fill(PASS)
-    page.keyboard.press("Enter")
+    # Bij de aller-eerste run slaan we huidige cijfers op zonder alles te spammen
+    if not os.path.exists(CIJFERS_BESTAND):
+        alle_ids = [str(c.get("kolomId", c.get("id"))) for c in cijfers]
+        sla_bekende_cijfers_op(alle_ids)
+        print(f"Eerste keer gestart: {len(alle_ids)} bestaande cijfers opgeslagen.")
+        return
 
-    page.wait_for_url(f"**/{SCHOOL}.magister.net/**", timeout=20000)
-    page.wait_for_timeout(4000)
+    nieuwe_gevonden = False
+    for cijfer in reversed(cijfers):
+        cijfer_id = str(cijfer.get("kolomId", cijfer.get("id")))
+        if cijfer_id not in bekende_ids:
+            vak = cijfer.get("vak", {}).get("omschrijving", "Onbekend vak")
+            waarde = cijfer.get("waarde", "?")
+            omschrijving = cijfer.get("omschrijving", "Geen omschrijving")
+            weging = cijfer.get("weging", 1)
 
-    page.keyboard.press("Escape")
-    page.wait_for_timeout(500)
+            embed = {
+                "title": f"📊 Nieuw cijfer voor {vak}!",
+                "description": (
+                    f"**Cijfer:** {waarde}\n"
+                    f"**Omschrijving:** {omschrijving}\n"
+                    f"**Weging:** {weging}x\n\n"
+                    f"💜 *Steun dit project op [Patreon]({PATREON_URL})*"
+                ),
+                "color": 3066993,  # Groene kleur
+            }
 
-    for menu_item in ["Cijfers", "Agenda"]:
-        knop = page.get_by_text(menu_item, exact=True).first
-        if knop.is_visible():
-            print(f"Openen: {menu_item}")
-            knop.click(force=True)
-            page.wait_for_timeout(4000)
+            if stuur_discord_bericht(embed):
+                print(f"Nieuw cijfer verstuurd: {vak} - {waarde}")
+                bekende_ids.append(cijfer_id)
+                nieuwe_gevonden = True
 
-    browser.close()
+    if nieuwe_gevonden:
+        sla_bekende_cijfers_op(bekende_ids)
 
-# 1. Cijfers verwerken
-huidige_cijfers = []
-for c in gevangen_cijfers:
-    vak_obj = c.get("Vak") or c.get("vak") or {}
-    vak = vak_obj.get("Omschrijving") or vak_obj.get("omschrijving") or vak_obj.get("Naam") or "Onbekend vak"
-    waarde = c.get("Waarde") or c.get("waarde") or "?"
-    omschr = c.get("Omschrijving") or c.get("omschrijving") or ""
-    sleutel = f"{vak}: {waarde} ({omschr})"
-    if sleutel not in huidige_cijfers:
-        huidige_cijfers.append(sleutel)
-        if oude_data["cijfers"] and sleutel not in oude_data["cijfers"]:
-            stuur_discord(f"📊 **Nieuw cijfer: {waarde} voor {vak}**\n*{omschr}*")
 
-# 2. Rooster verwerken
-nieuw_rooster = {}
-for les in gevangen_rooster:
-    les_id = str(les.get("Id") or les.get("id"))
-    vak_lijst = les.get("Vakken") or les.get("vakken") or []
-    vakken = ", ".join([v.get("Naam") or v.get("naam") or "" for v in vak_lijst]) or les.get("Omschrijving") or les.get("omschrijving") or "Les"
-    start = (les.get("Start") or les.get("start") or "")[:16].replace("T", " ")
-    status = les.get("Status") or les.get("status") or 0
-    uitgevallen = les.get("Uitgevallen") or les.get("uitgevallen") or status in [4, 5]
-    lok_lijst = les.get("Lokalen") or les.get("lokalen") or []
-    lokalen = ", ".join([l.get("Naam") or l.get("naam") or "" for l in lok_lijst])
-    status_tekst = "UITGEVALLEN" if uitgevallen else (f"Lokaal {lokalen}" if lokalen else "Gepland")
-    info = f"{start} - {vakken} ({status_tekst})"
-    nieuw_rooster[les_id] = info
+if __name__ == "__main__":
+    print("Magister Notifier gestart...")
+    stuur_eenmalig_welkomstbericht()
 
-    if les_id in oude_data["rooster"] and oude_data["rooster"][les_id] != info:
-        stuur_discord(f"⚠️ **Roosterwijziging / Uitval!**\nOud: {oude_data['rooster'][les_id]}\nNieuw: {info}")
-
-with open(STATE_FILE, "w", encoding="utf-8") as f:
-    json.dump({"cijfers": huidige_cijfers, "rooster": nieuw_rooster}, f, indent=2)
-
-print("Klaar! Cijfers gevonden:", len(huidige_cijfers), "| Lessen gevonden:", len(nieuw_rooster))
+    while True:
+        print("Controleren op nieuwe cijfers...")
+        controleer_en_meld_cijfers()
+        print(f"Wachten ({CONTROLE_INTERVAL_SECONDEN} seconden) tot volgende controle...")
+        time.sleep(CONTROLE_INTERVAL_SECONDEN)
