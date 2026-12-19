@@ -1,4 +1,5 @@
-name: Magister Check
+name: Magister Cijfer Check
+
 on:
   schedule:
     - cron: '*/15 * * * *'
@@ -8,27 +9,34 @@ permissions:
   contents: write
 
 jobs:
-  check:
+  check-grades:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Code ophalen
+        uses: actions/checkout@v4
+
+      - name: Python installeren
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Installeer packages en browser
+
+      - name: Benodigdheden installeren
         run: |
           pip install -r requirements.txt
           playwright install chromium
-      - name: Run script
+
+      - name: Magister Notifier uitvoeren
         env:
-          MAGISTER_SCHOOL: ${{ secrets.MAGISTER_SCHOOL }}
-          MAGISTER_USER: ${{ secrets.MAGISTER_USER }}
-          MAGISTER_PASS: ${{ secrets.MAGISTER_PASS }}
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: python check.py
-      - name: Sla wijzigingen op
+          SCHOOL_URL: ${{ secrets.SCHOOL_URL }}
+          MAGISTER_GEBRUIKERSNAAM: ${{ secrets.MAGISTER_GEBRUIKERSNAAM }}
+          MAGISTER_WACHTWOORD: ${{ secrets.MAGISTER_WACHTWOORD }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python magister_notifier.py
+
+      - name: Opslaan welke cijfers al verstuurd zijn
         run: |
-          git config user.name "Magister Bot"
-          git config user.email "bot@https://github.com"
-          git add state.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Update state" && git push)
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add .welkom_verstuurd bekende_cijfers.json || true
+          git commit -m "Update bekende cijfers" || exit 0
+          git push
