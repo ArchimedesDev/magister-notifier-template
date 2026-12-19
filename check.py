@@ -1,16 +1,16 @@
 import json
 import os
-import time
+import sys
 import requests
 from playwright.sync_api import sync_playwright
 
 # ==========================================
-# INSTELLINGEN (In te vullen door de gebruiker)
+# INSTELLINGEN (Uit GitHub Secrets)
 # ==========================================
-SCHOOL_URL = "https://magister.net"  # Vervang 'jouwschool' door de naam van je school
-MAGISTER_GEBRUIKERSNAAM = "jouw_gebruikersnaam"
-MAGISTER_WACHTWOORD = "jouw_wachtwoord"
-DISCORD_WEBHOOK_URL = "PLAK_HIER_DE_DISCORD_WEBHOOK_URL"
+SCHOOL_URL = (os.environ.get("SCHOOL_URL") or "").rstrip("/")
+MAGISTER_GEBRUIKERSNAAM = os.environ.get("MAGISTER_GEBRUIKERSNAAM")
+MAGISTER_WACHTWOORD = os.environ.get("MAGISTER_WACHTWOORD")
+DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
 
 # ==========================================
 # PROJECT & SUPPORT INSTELLINGEN
@@ -18,20 +18,37 @@ DISCORD_WEBHOOK_URL = "PLAK_HIER_DE_DISCORD_WEBHOOK_URL"
 PATREON_URL = "https://patreon.com"
 WELKOM_BESTAND = ".welkom_verstuurd"
 CIJFERS_BESTAND = "bekende_cijfers.json"
-CONTROLE_INTERVAL_SECONDEN = 900  # Elke 15 minuten (900 seconden)
 
 
-def stuur_discord_bericht(embed_data: dict):
+def controleer_configuratie():
+    """Controleert of alle benodigde Secrets zijn ingevuld."""
+    ontbrekend = []
+    if not SCHOOL_URL:
+        ontbrekend.append("SCHOOL_URL")
+    if not MAGISTER_GEBRUIKERSNAAM:
+        ontbrekend.append("MAGISTER_GEBRUIKERSNAAM")
+    if not MAGISTER_WACHTWOORD:
+        ontbrekend.append("MAGISTER_WACHTWOORD")
+    if not DISCORD_WEBHOOK_URL:
+        ontbrekend.append("DISCORD_WEBHOOK_URL")
+
+    if ontbrekend:
+        print(f"[Fout] De volgende GitHub Secrets ontbreken: {', '.join(ontbrekend)}")
+        sys.exit(1)
+
+
+def stuur_discord_bericht(embed_data: dict) -> bool:
     """Stuurt een opgemaakt bericht (embed) naar de Discord Webhook."""
     payload = {
         "username": "Magister Notifier",
         "embeds": [embed_data],
     }
     try:
-        response = requests.post(DISCORD_WEBHOOK_URL, json=payload, timeout=10)
+        response = requests.post(DISCORD_WEBHOOK_URL, json=payload, timeout=15)
         if response.status_code not in (200, 204):
             print(f"[Fout] Discord gaf statuscode {response.status_code}: {response.text}")
-        return response.status_code in (200, 204)
+            return False
+        return True
     except Exception as e:
         print(f"[Fout] Kon geen verbinding maken met Discord: {e}")
         return False
@@ -45,7 +62,7 @@ def stuur_eenmalig_welkomstbericht():
     embed = {
         "title": "🎉 Bedankt voor het installeren van Magister Notifier!",
         "description": (
-            "De koppeling met Discord werkt! Vanaf nu ontvang je in dit kanaal "
+            "De koppeling met Discord is succesvol ingesteld! Vanaf nu ontvang je in dit kanaal "
             "automatisch een bericht zodra er een nieuw cijfer in Magister staat.\n\n"
             "**Vind je deze tool handig?**\n"
             "Het bouwen en up-to-date houden van open-source tools kost veel tijd en energie. "
@@ -59,6 +76,7 @@ def stuur_eenmalig_welkomstbericht():
     if stuur_discord_bericht(embed):
         with open(WELKOM_BESTAND, "w", encoding="utf-8") as f:
             f.write("verstuurd")
+        print("Welkomstbericht verstuurd naar Discord.")
 
 
 def laad_bekende_cijfers() -> list:
@@ -83,12 +101,10 @@ def haal_laatste_cijfers_op() -> list:
     gevonden_cijfers = []
 
     with sync_playwright() as p:
-        # Zet headless=False als je tijdens het testen wilt meekijken in de browser
         browser = p.chromium.launch(headless=True)
         context = browser.new_context()
         page = context.new_page()
 
-        # Luister op de achtergrond naar de interne Magister cijfer-API
         def handle_response(response):
             if "/cijfers/laatste" in response.url and response.status == 200:
                 try:
@@ -108,13 +124,13 @@ def haal_laatste_cijfers_op() -> list:
             page.fill("input[type='text'], input[type='email']", MAGISTER_GEBRUIKERSNAAM)
             page.keyboard.press("Enter")
 
-            # Wacht even voor het wachtwoordveld (of doorsturen naar Microsoft SSO)
+            # Wacht voor het wachtwoordveld (werkt ook bij doorsturen naar Microsoft SSO)
             page.wait_for_timeout(2500)
             page.wait_for_selector("input[type='password']", timeout=15000)
             page.fill("input[type='password']", MAGISTER_WACHTWOORD)
             page.keyboard.press("Enter")
 
-            # Wacht tot het dashboard geladen is en klik op Cijfers om de API te triggeren
+            # Wacht tot het dashboard geladen is en open Cijfers om de API te triggeren
             page.wait_for_timeout(5000)
             page.goto(f"{SCHOOL_URL}/magister/#/cijfers", timeout=20000)
             page.wait_for_timeout(5000)
@@ -129,6 +145,7 @@ def haal_laatste_cijfers_op() -> list:
 
 def controleer_en_meld_cijfers():
     """Vergelijkt opgehaalde cijfers met bekende cijfers en stuurt nieuwe naar Discord."""
+    eerste_keer = not os.path.exists(CIJFERS_BESTAND)
     bekende_ids = laad_bekende_cijfers()
     cijfers = haal_laatste_cijfers_op()
 
@@ -136,8 +153,8 @@ def controleer_en_meld_cijfers():
         print("Geen cijfers gevonden tijdens deze controle.")
         return
 
-    # Bij de aller-eerste run slaan we huidige cijfers op zonder alles te spammen
-    if not os.path.exists(CIJFERS_BESTAND):
+    # Bij de aller-eerste run slaan we huidige cijfers op zonder oude cijfers te spammen
+    if eerste_keer:
         alle_ids = [str(c.get("kolomId", c.get("id"))) for c in cijfers]
         sla_bekende_cijfers_op(alle_ids)
         print(f"Eerste keer gestart: {len(alle_ids)} bestaande cijfers opgeslagen.")
@@ -160,7 +177,7 @@ def controleer_en_meld_cijfers():
                     f"**Weging:** {weging}x\n\n"
                     f"💜 *Steun dit project op [Patreon]({PATREON_URL})*"
                 ),
-                "color": 3066993,  # Groene kleur
+                "color": 3066993,
             }
 
             if stuur_discord_bericht(embed):
@@ -170,14 +187,11 @@ def controleer_en_meld_cijfers():
 
     if nieuwe_gevonden:
         sla_bekende_cijfers_op(bekende_ids)
+    else:
+        print("Geen nieuwe cijfers sinds de laatste controle.")
 
 
 if __name__ == "__main__":
-    print("Magister Notifier gestart...")
+    controleer_configuratie()
     stuur_eenmalig_welkomstbericht()
-
-    while True:
-        print("Controleren op nieuwe cijfers...")
-        controleer_en_meld_cijfers()
-        print(f"Wachten ({CONTROLE_INTERVAL_SECONDEN} seconden) tot volgende controle...")
-        time.sleep(CONTROLE_INTERVAL_SECONDEN)
+    controleer_en_meld_cijfers()
